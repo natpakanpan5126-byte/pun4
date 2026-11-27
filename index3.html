@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>บันทึกการเก็บเงินห้อง</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Alpine.js -->
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        [x-cloak] { display: none !important; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-800" x-data="fundTracker()">
+
+    <div class="max-w-md mx-auto bg-white min-h-screen shadow-lg relative pb-24">
+        <!-- Header -->
+        <div class="bg-blue-600 text-white p-4 sticky top-0 z-10 shadow-md">
+            <h1 class="text-xl font-bold text-center">บันทึกการเก็บเงินห้อง</h1>
+            <template x-if="activeTab === 'dashboard' || activeTab === 'add'">
+                <div class="mt-3 text-center">
+                    <p class="text-blue-100 text-xs">ยอดเงินรวมทั้งหมด</p>
+                    <p class="text-3xl font-bold">฿<span x-text="totalAmount.toLocaleString()"></span></p>
+                </div>
+            </template>
+        </div>
+
+        <!-- Loading Indicator -->
+        <div x-show="isLoading" class="bg-blue-50 text-blue-700 text-center text-xs py-1.5 font-medium animate-pulse">
+            กำลังโหลดข้อมูลจาก Google Sheets...
+        </div>
+
+        <!-- Content Area -->
+        <div class="p-4">
+            
+            <!-- TAB: Dashboard -->
+            <div x-show="activeTab === 'dashboard'" x-cloak x-transition.opacity>
+                <!-- Goal Section -->
+                <div class="bg-blue-50 rounded-xl p-4 mb-5 border border-blue-100 shadow-sm">
+                    <div class="flex justify-between items-end mb-2">
+                        <div>
+                            <p class="text-xs text-blue-600 font-semibold uppercase tracking-wider">เป้าหมายห้อง</p>
+                            <p class="text-md font-bold text-gray-800" x-text="goal.title"></p>
+                            <p class="text-xs text-gray-500 mt-0.5">กำหนด: <span x-text="formatDate(goal.deadline)"></span></p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-lg font-bold text-blue-700">฿<span x-text="goal.amount.toLocaleString()"></span></p>
+                        </div>
+                    </div>
+                    
+                    <!-- Progress Bar -->
+                    <div class="w-full bg-gray-200 rounded-full h-2.5 mt-3">
+                        <div class="bg-blue-600 h-2.5 rounded-full transition-all duration-500" :style="`width: ${Math.min(progressPercentage, 100)}%`"></div>
+                    </div>
+                    <div class="flex justify-between mt-1 text-xs text-gray-500">
+                        <span>ความคืบหน้า <span x-text="progressPercentage"></span>%</span>
+                        <span x-text="goal.amount - totalAmount > 0 ? `ขาดอีก ฿${(goal.amount - totalAmount).toLocaleString()}` : 'บรรลุเป้าหมายแล้ว 🎉'"></span>
+                    </div>
+                </div>
+
+                <!-- Chart Section -->
+                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4 mb-5">
+                    <h3 class="text-sm font-bold text-gray-700 mb-3">สรุปยอดรับเงินรายเดือน</h3>
+                    <div class="h-44">
+                        <canvas id="monthlyChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Recent Transactions -->
+                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="text-sm font-bold text-gray-700">รายการล่าสุด</h3>
+                        <button @click="activeTab = 'history'" class="text-xs font-medium text-blue-600 hover:underline">ดูทั้งหมด</button>
+                    </div>
+                    
+                    <div class="space-y-2.5">
+                        <template x-for="item in recentTransactions" :key="item.id">
+                            <div class="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
+                                <div class="flex items-center gap-3">
+                                    <div class="w-9 h-9 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 font-bold text-sm">
+                                        <span x-text="item.name.charAt(0)"></span>
+                                    </div>
+                                    <div>
+                                        <p class="font-semibold text-gray-800 text-sm" x-text="item.name"></p>
+                                        <p class="text-[11px] text-gray-500" x-text="formatDate(item.date)"></p>
+                                    </div>
+                                </div>
+                                <div class="text-right">
+                                    <p class="font-bold text-green-600 text-sm">+฿<span x-text="Number(item.amount).toLocaleString()"></span></p>
+                                    <p class="text-[11px] text-gray-400" x-text="item.note || '-'"></p>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="recentTransactions.length === 0">
+                            <p class="text-center text-gray-400 text-xs py-6">ยังไม่มีรายการรับเงิน</p>
+                        </template>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB: Add Transaction -->
+            <div x-show="activeTab === 'add'" x-cloak x-transition.opacity>
+                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+                    <h2 class="text-base font-bold text-gray-800 mb-4">บันทึกรับเงิน</h2>
+                    
+                    <form @submit.prevent="addTransaction" class="space-y-4">
+                        <div class="relative" @click.away="showDropdown = false">
+                            <label class="block text-xs font-semibold text-gray-600 mb-1">ชื่อผู้จ่าย (พิมพ์ตัวอักษรเพื่อค้นหา)</label>
+                            <input 
+                                type="text" 
+                                x-model="addForm.name"
+                                @focus="showDropdown = true"
+                                @input="showDropdown = true"
+                                placeholder="พิมพ์ชื่อเพื่อน..."
+                                class="w-full p-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                required
+                            >
+                            
+                            <div 
+                                x-show="showDropdown && filteredNames.length > 0"
+                                class="absolute z-30 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-44 overflow-y-auto"
+                            >
+                                <template x-for="name in filteredNames" :key="name">
+                                    <div 
+                                        @click="addForm.name = name; showDropdown = false"
+                                        class="p-2.5 hover:bg-blue-50 cursor-pointer text-sm border-b border-gray-50 last:border-0"
+                                        x-text="name"
+                                    ></div>
+                                </template>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-600 mb-1">จำนวนเงิน (บาท)</label>
+                            <input 
+                                type="number" 
+                                x-model.number="addForm.amount"
+                                placeholder="0"
+                                class="w-full p-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                required
+                                min="1"
+                            >
+                        </div>
+                        
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-600 mb-1">วันที่</label>
+                            <input 
+                                type="date" 
+                                x-model="addForm.date"
+                                class="w-full p-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                                required
+                            >
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-600 mb-1">หมายเหตุ (ถ้ามี)</label>
+                            <input 
+                                type="text" 
+                                x-model="addForm.note"
+                                placeholder="เช่น ค่าชีท, ค่ากิจกรรม"
+                                class="w-full p-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                            >
+                        </div>
+
+                        <button 
+                            type="submit" 
+                            class="w-full bg-blue-600 text-white font-bold py-3 rounded-lg hover:bg-blue-700 transition-colors mt-2 flex justify-center items-center gap-2 text-sm shadow-sm"
+                        >
+                            <i data-lucide="save" class="w-4 h-4"></i>
+                            บันทึกข้อมูล
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- TAB: Members -->
+            <div x-show="activeTab === 'members'" x-cloak x-transition.opacity>
+                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4 mb-4">
+                    <h2 class="text-base font-bold text-gray-800 mb-2">นำเข้ารายชื่อจาก Excel</h2>
+                    <p class="text-xs text-gray-500 mb-2">คัดลอกรายชื่อจากคอลัมน์ใน Excel มาวางที่นี่ (1 บรรทัดต่อ 1 ชื่อ)</p>
+                    <textarea 
+                        x-model="importText"
+                        rows="3" 
+                        class="w-full p-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none mb-3"
+                        placeholder="สมชาย ใจดี&#10;สมหญิง รักเรียน"
+                    ></textarea>
+                    <button 
+                        @click="importMembers"
+                        class="w-full bg-green-600 text-white font-bold py-2.5 rounded-lg hover:bg-green-700 transition-colors text-sm shadow-sm"
+                    >
+                        นำเข้ารายชื่อ
+                    </button>
+                </div>
+                
+                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                    <h2 class="text-base font-bold text-gray-800 mb-3">รายชื่อทั้งหมด (<span x-text="members.length"></span>)</h2>
+                    <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
+                        <template x-for="(member, index) in members" :key="index">
+                            <div class="flex justify-between items-center p-2.5 bg-gray-50 rounded-lg border border-gray-100">
+                                <span class="font-medium text-gray-700 text-sm" x-text="member"></span>
+                                <button @click="removeMember(member)" class="text-red-500 hover:bg-red-50 p-1.5 rounded">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </template>
+                        <template x-if="members.length === 0">
+                            <p class="text-center text-gray-400 text-xs py-6">ยังไม่มีรายชื่อในระบบ</p>
+                        </template>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB: History -->
+            <div x-show="activeTab === 'history'" x-cloak x-transition.opacity>
+                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+                    <h2 class="text-base font-bold text-gray-800 mb-3">ประวัติการรับเงิน</h2>
+                    <div class="mb-3">
+                        <label class="block text-xs text-gray-600 mb-1">กรองตามเดือน</label>
+                        <select x-model="filterMonth" class="w-full p-2.5 text-sm border border-gray-300 rounded-lg outline-none bg-white">
+                            <option value="all">ทั้งหมด</option>
+                            <template x-for="month in availableMonths" :key="month.val">
+                                <option :value="month.val" x-text="month.label"></option>
+                            </template>
+                        </select>
+                    </div>
+
+                    <div class="space-y-2.5">
+                        <template x-for="item in filteredHistory" :key="item.id">
+                            <div class="p-3 bg-gray-50 rounded-lg border border-gray-200">
+                                <div class="flex justify-between items-start mb-1">
+                                    <p class="font-bold text-gray-800 text-sm" x-text="item.name"></p>
+                                    <p class="font-bold text-green-600 text-sm">฿<span x-text="Number(item.amount).toLocaleString()"></span></p>
+                                </div>
+                                <div class="flex justify-between items-center text-xs">
+                                    <p class="text-gray-500" x-text="formatDate(item.date)"></p>
+                                    <p class="text-gray-400 italic" x-text="item.note"></p>
+                                </div>
+                                <div class="mt-2 text-right border-t border-gray-200 pt-1.5">
+                                    <button @click="deleteTransaction(item.id)" class="text-xs text-red-500 hover:text-red-700 font-medium">ลบรายการนี้</button>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="filteredHistory.length === 0">
+                            <p class="text-center text-gray-400 text-xs py-8">ไม่พบข้อมูลในเดือนที่เลือก</p>
+                        </template>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB: Goal -->
+            <div x-show="activeTab === 'goal'" x-cloak x-transition.opacity>
+                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+                    <h2 class="text-base font-bold text-gray-800 mb-4">ตั้งเป้าหมายการเก็บเงิน</h2>
+                    <form @submit.prevent="saveGoal" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-600 mb-1">ชื่อเป้าหมาย</label>
+                            <input type="text" x-model="goalForm.title" placeholder="เช่น ทริปไปเที่ยว, เลี้ยงส่งเพื่อน" class="w-full p-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" required>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-600 mb-1">ยอดเงินเป้าหมายรวม (บาท)</label>
+                            <input type="number" x-model.number="goalForm.amount" placeholder="0" class="w-full p-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" required min="1">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-gray-600 mb-1">กำหนดเวลา (Deadline)</label>
+                            <input type="date" x-model="goalForm.deadline" class="w-full p-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" required>
+                        </div>
+                        <button type="submit" class="w-full bg-blue-600 text-white font-bold py-3 rounded-lg hover:bg-blue-700 transition-colors mt-2 flex justify-center items-center gap-2 text-sm shadow-sm">
+                            <i data-lucide="target" class="w-4 h-4"></i>
+                            บันทึกเป้าหมาย
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Bottom Navigation -->
+        <div class="fixed bottom-0 w-full max-w-md bg-white border-t border-gray-200 flex justify-around p-2 z-30 shadow-lg">
+            <button @click="activeTab = 'dashboard'" :class="{'text-blue-600': activeTab === 'dashboard', 'text-gray-400': activeTab !== 'dashboard'}" class="flex flex-col items-center p-1.5 w-16 transition-colors">
+                <i data-lucide="layout-dashboard" class="w-5 h-5 mb-1"></i>
+                <span class="text-[10px] font-semibold">หน้าหลัก</span>
+            </button>
+            <button @click="activeTab = 'add'" :class="{'text-blue-600': activeTab === 'add', 'text-gray-400': activeTab !== 'add'}" class="flex flex-col items-center p-1.5 w-16 transition-colors">
+                <i data-lucide="plus-circle" class="w-5 h-5 mb-1"></i>
+                <span class="text-[10px] font-semibold">รับเงิน</span>
+            </button>
+            <button @click="activeTab = 'members'" :class="{'text-blue-600': activeTab === 'members', 'text-gray-400': activeTab !== 'members'}" class="flex flex-col items-center p-1.5 w-16 transition-colors">
+                <i data-lucide="users" class="w-5 h-5 mb-1"></i>
+                <span class="text-[10px] font-semibold">รายชื่อ</span>
+            </button>
+            <button @click="activeTab = 'history'" :class="{'text-blue-600': activeTab === 'history', 'text-gray-400': activeTab !== 'history'}" class="flex flex-col items-center p-1.5 w-16 transition-colors">
+                <i data-lucide="history" class="w-5 h-5 mb-1"></i>
+                <span class="text-[10px] font-semibold">ประวัติ</span>
+            </button>
+            <button @click="activeTab = 'goal'" :class="{'text-blue-600': activeTab === 'goal', 'text-gray-400': activeTab !== 'goal'}" class="flex flex-col items-center p-1.5 w-16 transition-colors">
+                <i data-lucide="target" class="w-5 h-5 mb-1"></i>
+                <span class="text-[10px] font-semibold">เป้าหมาย</span>
+            </button>
+        </div>
+        
+        <!-- Toast Notification -->
+        <div x-show="toast.show" x-transition class="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 bg-gray-900 text-white px-4 py-2 rounded-lg shadow-xl text-xs font-medium" x-text="toast.message" x-cloak></div>
+
+    </div>
+
+    <script>
+        // ใส่ URL ของ Google Apps Script ที่คุณ Deploy ไว้ตรงนี้
+        const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwFDDGZ2m6OYKaUAQ5kPAf4yPyjYgrXIbD3tB-MizcRNW-aVzjfaHwIoFdKCFEpoUo1Ag/exec";
+
+        document.addEventListener("DOMContentLoaded", () => {
+            lucide.createIcons();
+        });
+
+        function fundTracker() {
+            return {
+                activeTab: 'dashboard',
+                isLoading: false,
+                transactions: [],
+                members: [],
+                goal: {
+                    title: 'ทริปจบการศึกษา',
+                    amount: 5000,
+                    deadline: new Date().toISOString().split('T')[0]
+                },
+                addForm: {
+                    name: '',
+                    amount: '',
+                    date: new Date().toISOString().split('T')[0],
+                    note: ''
+                },
+                goalForm: {
+                    title: '',
+                    amount: '',
+                    deadline: ''
+                },
+                showDropdown: false,
+                importText: '',
+                filterMonth: 'all',
+                toast: { show: false, message: '' },
+                chartInstance: null,
+
+                init() {
+                    this.fetchData();
+                    this.$watch('activeTab', (value) => {
+                        if (value === 'dashboard') {
+                            setTimeout(() => this.renderChart(), 50);
+                        }
+                        this.$nextTick(() => lucide.createIcons());
+                    });
+                },
+
+                async fetchData() {
+                    this.isLoading = true;
+                    try {
+                        const res = await fetch(GOOGLE_SCRIPT_URL);
+                        const data = await res.json();
+                        if (data) {
+                            this.transactions = data.transactions || [];
+                            this.members = data.members || [];
+                            if (data.goal && data.goal.amount) {
+                                this.goal = data.goal;
+                            }
+                            this.goalForm = { ...this.goal };
+                        }
+                    } catch (err) {
+                        console.error("Error fetching data:", err);
+                    }
+                    this.isLoading = false;
+                    if (this.activeTab === 'dashboard') {
+                        setTimeout(() => this.renderChart(), 50);
+                    }
+                },
+
+                async saveData() {
+                    this.isLoading = true;
+                    try {
+                        await fetch(GOOGLE_SCRIPT_URL, {
+                            method: 'POST',
+                            mode: 'no-cors',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                action: 'saveAll',
+                                transactions: this.transactions,
+                                members: this.members,
+                                goal: this.goal
+                            })
+                        });
+                    } catch (err) {
+                        console.error("Error saving data:", err);
+                    }
+                    this.isLoading = false;
+                },
+
+                get totalAmount() {
+                    return this.transactions.reduce((sum, tx) => sum + Number(tx.amount), 0);
+                },
+
+                get progressPercentage() {
+                    if (!this.goal.amount) return 0;
+                    return Math.min(100, Math.round((this.totalAmount / this.goal.amount) * 100));
+                },
+
+                get recentTransactions() {
+                    return [...this.transactions].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 3);
+                },
+
+                get filteredNames() {
+                    const query = this.addForm.name.toLowerCase().trim();
+                    if (!query) return this.members;
+                    return this.members.filter(m => m.toLowerCase().includes(query));
+                },
+
+                get availableMonths() {
+                    const months = new Set();
+                    this.transactions.forEach(tx => {
+                        const d = new Date(tx.date);
+                        months.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+                    });
+                    return Array.from(months).sort().reverse().map(m => {
+                        const [year, month] = m.split('-');
+                        const date = new Date(year, month - 1);
+                        return {
+                            val: m,
+                            label: date.toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })
+                        };
+                    });
+                },
+
+                get filteredHistory() {
+                    let list = [...this.transactions].sort((a, b) => new Date(b.date) - new Date(a.date));
+                    if (this.filterMonth !== 'all') {
+                        list = list.filter(tx => {
+                            const d = new Date(tx.date);
+                            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` === this.filterMonth;
+                        });
+                    }
+                    return list;
+                },
+
+                showToast(msg) {
+                    this.toast.message = msg;
+                    this.toast.show = true;
+                    setTimeout(() => { this.toast.show = false; }, 2500);
+                },
+
+                addTransaction() {
+                    if (!this.addForm.name || !this.addForm.amount || !this.addForm.date) return;
+                    const newTx = {
+                        id: Date.now().toString(),
+                        ...this.addForm,
+                        amount: Number(this.addForm.amount)
+                    };
+                    this.transactions.push(newTx);
+
+                    const trimmedName = this.addForm.name.trim();
+                    if (trimmedName && !this.members.includes(trimmedName)) {
+                        this.members.push(trimmedName);
+                        this.members.sort((a, b) => a.localeCompare(b, 'th'));
+                    }
+
+                    this.saveData();
+                    this.showToast('บันทึกสำเร็จเรียบร้อย');
+                    
+                    this.addForm = {
+                        name: '',
+                        amount: '',
+                        date: new Date().toISOString().split('T')[0],
+                        note: ''
+                    };
+                    this.showDropdown = false;
+                    if (this.activeTab === 'dashboard') this.renderChart();
+                },
+
+                deleteTransaction(id) {
+                    if (confirm('ต้องการลบรายการนี้ใช่หรือไม่?')) {
+                        this.transactions = this.transactions.filter(tx => tx.id !== id);
+                        this.saveData();
+                        this.showToast('ลบรายการเรียบร้อย');
+                        if (this.activeTab === 'dashboard') this.renderChart();
+                    }
+                },
+
+                importMembers() {
+                    if (!this.importText.trim()) return;
+                    const names = this.importText.split('\n').map(n => n.trim()).filter(n => n);
+                    let added = 0;
+                    names.forEach(name => {
+                        if (!this.members.includes(name)) {
+                            this.members.push(name);
+                            added++;
+                        }
+                    });
+                    if (added > 0) {
+                        this.members.sort((a, b) => a.localeCompare(b, 'th'));
+                        this.saveData();
+                        this.showToast(`นำเข้าสำเร็จ ${added} รายชื่อ`);
+                    } else {
+                        this.showToast('ไม่มีรายชื่อใหม่ถูกเพิ่ม');
+                    }
+                    this.importText = '';
+                },
+
+                removeMember(name) {
+                    if (confirm(`ต้องการลบ ${name} ออกจากรายชื่อ?`)) {
+                        this.members = this.members.filter(m => m !== name);
+                        this.saveData();
+                        this.showToast('ลบรายชื่อเรียบร้อย');
+                    }
+                },
+
+                saveGoal() {
+                    this.goal = { ...this.goalForm };
+                    this.saveData();
+                    this.showToast('บันทึกเป้าหมายเรียบร้อย');
+                    this.activeTab = 'dashboard';
+                },
+
+                formatDate(dateStr) {
+                    if (!dateStr) return '';
+                    return new Date(dateStr).toLocaleDateString('th-TH', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric'
+                    });
+                },
+
+                renderChart() {
+                    const ctx = document.getElementById('monthlyChart');
+                    if (!ctx) return;
+
+                    const dataMap = {};
+                    this.transactions.forEach(tx => {
+                        const d = new Date(tx.date);
+                        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                        const label = d.toLocaleDateString('th-TH', { month: 'short', year: '2-digit' });
+                        if (!dataMap[key]) dataMap[key] = { label, amount: 0, sortKey: key };
+                        dataMap[key].amount += Number(tx.amount);
+                    });
+
+                    const sorted = Object.values(dataMap).sort((a, b) => a.sortKey.localeCompare(b.sortKey)).slice(-6);
+                    const labels = sorted.map(d => d.label);
+                    const dataset = sorted.map(d => d.amount);
+
+                    if (labels.length === 0) {
+                        labels.push('ยังไม่มีข้อมูล');
+                        dataset.push(0);
+                    }
+
+                    if (this.chartInstance) this.chartInstance.destroy();
+
+                    this.chartInstance = new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: labels,
+                            datasets: [{
+                                label: 'ยอดรับ (บาท)',
+                                data: dataset,
+                                backgroundColor: '#2563eb',
+                                borderRadius: 6
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { legend: { display: false } },
+                            scales: {
+                                y: {
+                                    beginAtZero: true,
+                                    ticks: {
+                                        callback: val => '฿' + val.toLocaleString()
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    </script>
+</body>
+</html>
